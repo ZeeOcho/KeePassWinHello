@@ -57,6 +57,7 @@ namespace KeePassWinHello
 
             _host = host;
             _host.MainWindow.FileClosingPre += OnPreFileClosing;
+            _host.MainWindow.FileOpened += OnFileOpened;
             GlobalWindowManager.WindowAdded += OnWindowAdded;
 
             return true;
@@ -69,6 +70,7 @@ namespace KeePassWinHello
 
             GlobalWindowManager.WindowAdded -= OnWindowAdded;
             _host.MainWindow.FileClosingPre -= OnPreFileClosing;
+            _host.MainWindow.FileOpened -= OnFileOpened;
 
             _keyManagerProvider.Dispose();
             _keyManagerProvider = null;
@@ -87,6 +89,23 @@ namespace KeePassWinHello
                 var keyManager = _keyManagerProvider.ObtainKeyManager();
                 if (keyManager != null)
                     keyManager.OnDBClosing(sender, e);
+            }
+            catch (Exception ex)
+            {
+                _uiContextManager.CurrentContext.ShowError(ex);
+            }
+        }
+
+        private void OnFileOpened(object sender, FileOpenedEventArgs e)
+        {
+            try
+            {
+                if (e == null || e.Database == null || e.Database.IOConnectionInfo == null)
+                    return;
+
+                var keyManager = _keyManagerProvider.ObtainKeyManager();
+                if (keyManager != null)
+                    keyManager.OnDBOpened(e.Database.IOConnectionInfo.Path);
             }
             catch (Exception ex)
             {
