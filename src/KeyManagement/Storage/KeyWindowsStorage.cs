@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace KeePassWinHello
 {
@@ -72,9 +74,40 @@ namespace KeePassWinHello
                 CredDelete(target, CRED_TYPE_GENERIC, 0);
         }
 
-        private string GetTarget(string path)
+        // The target name is visible to anyone who can list the user's credentials, so it
+        // carries a hash of the database path instead of the path itself.
+        private static string GetTarget(string path)
+        {
+            byte[] hash;
+            using (var sha256 = SHA256.Create())
+                hash = sha256.ComputeHash(Encoding.UTF8.GetBytes(path));
+            return _credPrefix + "sha256-" + BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+        }
+
+        // Up to v3.3.1 the plain database path was used. Such entries are still read, and
+        // removed as soon as the key is stored again under the hashed name.
+        private static string GetLegacyTarget(string path)
         {
             return _credPrefix + path;
+        }
+
+        private static bool CredentialExists(string target)
+        {
+            IntPtr ncredPtr;
+            if (!CredRead(target, CRED_TYPE_GENERIC, 0, out ncredPtr).Result)
+                return false;
+            CredFree(ncredPtr);
+            return true;
+        }
+
+        private static string ResolveTarget(string dbPath)
+        {
+            string target = GetTarget(dbPath);
+            if (CredentialExists(target))
+                return target;
+
+            string legacyTarget = GetLegacyTarget(dbPath);
+            return CredentialExists(legacyTarget) ? legacyTarget : target;
         }
 
         public void AddOrUpdate(string dbPath, ProtectedKey protectedKey)
@@ -97,6 +130,7 @@ namespace KeePassWinHello
                     ncred.CredentialBlobSize = (uint)data.Length;
 
                     CredWrite(ref ncred, 0).ThrowOnError("CredWrite");
+                    CredDelete(GetLegacyTarget(dbPath), CRED_TYPE_GENERIC, 0); // migration, may not exist
                 }
                 finally
                 {
@@ -116,7 +150,7 @@ namespace KeePassWinHello
             IntPtr ncredPtr = IntPtr.Zero;
             try
             {
-                bool hasKey = CredRead(GetTarget(dbPath), CRED_TYPE_GENERIC, 0, out ncredPtr).Result;
+                bool hasKey = CredRead(ResolveTarget(dbPath), CRED_TYPE_GENERIC, 0, out ncredPtr).Result;
                 return hasKey && !IsExpired((CREDENTIAL)Marshal.PtrToStructure(ncredPtr, typeof(CREDENTIAL)));
             }
             finally
@@ -163,7 +197,7 @@ namespace KeePassWinHello
             IntPtr ncredsPtr;
             uint count;
 
-            if (!CredEnumerate(GetTarget("*"), 0, out count, out ncredsPtr)
+            if (!CredEnumerate(_credPrefix + "*", 0, out count, out ncredsPtr)
                 .ThrowOnError("CredEnumerate", ERROR_NOT_FOUND))
             {
                 return;
@@ -187,15 +221,17 @@ namespace KeePassWinHello
 
         public void Remove(string dbPath)
         {
-            CredDelete(GetTarget(dbPath), CRED_TYPE_GENERIC, 0).ThrowOnError("CredDelete");
+            CredDelete(GetLegacyTarget(dbPath), CRED_TYPE_GENERIC, 0); // may not exist
+            CredDelete(GetTarget(dbPath), CRED_TYPE_GENERIC, 0).ThrowOnError("CredDelete", ERROR_NOT_FOUND);
         }
 
         public bool TryGetValue(string dbPath, out ProtectedKey protectedKey)
         {
             protectedKey = null;
             IntPtr ncredPtr;
+            string target = ResolveTarget(dbPath);
 
-            if (!CredRead(GetTarget(dbPath), CRED_TYPE_GENERIC, 0, out ncredPtr).Result)
+            if (!CredRead(target, CRED_TYPE_GENERIC, 0, out ncredPtr).Result)
             {
                 Debug.Assert(Marshal.GetLastWin32Error() == ERROR_NOT_FOUND);
                 return false;
@@ -215,7 +251,7 @@ namespace KeePassWinHello
             }
             catch
             {
-                CredDelete(GetTarget(dbPath), CRED_TYPE_GENERIC, 0);
+                CredDelete(target, CRED_TYPE_GENERIC, 0);
                 throw;
             }
             finally
