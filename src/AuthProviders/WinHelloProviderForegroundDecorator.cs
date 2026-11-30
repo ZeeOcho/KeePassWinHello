@@ -41,8 +41,7 @@ namespace KeePassWinHello
         {
             using (var tokenSource = new CancellationTokenSource())
             {
-                Win32Window.AllowAllSetForeground();
-                var existingDialogs = Win32Window.FindAll(PromptWindowClass);
+                var existingDialogs = Win32Window.FindAllCredentialDialogs();
                 Task.Factory.StartNew(() => MakePromptWindowForegroundSafe(existingDialogs), tokenSource.Token);
 
                 try
@@ -72,24 +71,16 @@ namespace KeePassWinHello
             }
         }
 
-#if DEBUG
-        // The dummy provider shows a message box with this fixed title
-        private const string PromptWindowClass = null;
-        private const string PromptWindowTitle = "Windows Security";
-#else
-        // The title is localized ("Windows-Sicherheit" on German Windows), so match the class only
-        // and take the dialog that appears after the prompt was started
-        private const string PromptWindowClass = "Credential Dialog Xaml Host";
-        private const string PromptWindowTitle = null;
-#endif
-
         private static void MakePromptWindowForegroundSafe(ICollection<IntPtr> existingDialogs)
         {
             try
             {
-                var win = Win32Window.FindNew(PromptWindowClass, PromptWindowTitle, existingDialogs, 2000);
+                var win = Win32Window.FindNewCredentialDialog(existingDialogs, 2000);
                 if (win != null)
+                {
+                    win.AllowOwnerSetForeground();
                     win.EnsureForeground();
+                }
             }
             catch (Exception ex)
             {
