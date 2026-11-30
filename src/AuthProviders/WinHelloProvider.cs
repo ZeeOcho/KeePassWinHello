@@ -1,10 +1,11 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Threading;
+using KeePassLib.Utility;
 using Microsoft.Win32.SafeHandles;
 
 namespace KeePassWinHello
@@ -394,8 +395,15 @@ namespace KeePassWinHello
                     {
                         NCryptDecrypt(ngcKeyHandle, data, data.Length, IntPtr.Zero, cbResult, cbResult.Length, out pcbResult, NCRYPT_PAD_PKCS1_FLAG).ThrowOnError("NCryptDecrypt");
                     }
-                    // TODO: secure resize
-                    Array.Resize(ref cbResult, pcbResult);
+                    // Shrink without leaving an unzeroed copy of the decrypted key behind
+                    // (Array.Resize would leave the original buffer to the GC as is).
+                    if (pcbResult != cbResult.Length)
+                    {
+                        var trimmed = new byte[pcbResult];
+                        Buffer.BlockCopy(cbResult, 0, trimmed, 0, pcbResult);
+                        MemUtil.ZeroByteArray(cbResult);
+                        cbResult = trimmed;
+                    }
                 }
             }
 

@@ -84,8 +84,16 @@ namespace KeePassWinHello
                 using (var decryptingStream = _cipherEngine.DecryptStream(stream, rawPassword, _encryptionIV))
                 using (var reader = new MemoryStream())
                 {
-                    decryptingStream.CopyTo(reader);
-                    return reader.ToArray();
+                    try
+                    {
+                        decryptingStream.CopyTo(reader);
+                        return reader.ToArray();
+                    }
+                    finally
+                    {
+                        // The stream's internal buffer holds the decrypted key material too
+                        MemUtil.ZeroByteArray(reader.GetBuffer());
+                    }
                 }
             }
             finally
