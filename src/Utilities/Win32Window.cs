@@ -298,7 +298,21 @@ namespace KeePassWinHello
             EnsureForeground(IntPtr.Zero);
         }
 
+        /// <param name="sendAltKey">
+        /// False skips the synthetic ALT key press, which otherwise lands in whatever
+        /// application currently has the keyboard focus (e.g. opens its menu bar)
+        /// </param>
+        public void EnsureForeground(bool sendAltKey)
+        {
+            EnsureForeground(IntPtr.Zero, sendAltKey);
+        }
+
         public void EnsureForeground(IntPtr currentProcessWindowHandle)
+        {
+            EnsureForeground(currentProcessWindowHandle, true);
+        }
+
+        public void EnsureForeground(IntPtr currentProcessWindowHandle, bool sendAltKey)
         {
             if (IsWindowOnForeground())
                 return;
@@ -318,7 +332,8 @@ namespace KeePassWinHello
 
             if (currentProcessWindowHandle != IntPtr.Zero)
                 SilentlyBecomeForeground(currentProcessWindowHandle);
-            UnlockForeground();
+            if (sendAltKey)
+                UnlockForeground();
             BringToFrontAndActivate();
         }
 

@@ -564,7 +564,9 @@ namespace KeePassWinHello
                     {
                         if (dialog.IsWindowOnForeground())
                             return;
-                        try { dialog.EnsureForeground(); } catch { }
+                        // Send the ALT key trick only once per prompt; repeated synthetic
+                        // key presses would go to whichever application has the focus.
+                        try { dialog.EnsureForeground(sendAltKey: i == 0); } catch { }
                         Thread.Sleep(EnforcementIntervalMs);
                     }
                 }
