@@ -4,9 +4,11 @@ Quick unlock with Windows Hello for KeePass 2
 Fork status
 -----------
 
-This fork keeps the upstream KeePassWinHello 3.3.1 behavior and adds fixes for Windows Hello face unlock failures seen as `NCryptDecrypt: 0x80098044 (WINBIO_E_INVALID_TICKET)` on a fresh KeePass launch.
+This is a hardened fork of [MJRT/KeePassWinHello](https://github.com/MJRT/KeePassWinHello), which itself is based on upstream [sirAndros/KeePassWinHello](https://github.com/sirAndros/KeePassWinHello) 3.3.1 plus the upstream fixes [#159](https://github.com/sirAndros/KeePassWinHello/pull/159) (`NCryptDecrypt: 0x80098044`, WINBIO_E_INVALID_TICKET) and [#163](https://github.com/sirAndros/KeePassWinHello/pull/163) (localized Windows Security dialog titles).
 
-It includes the upstream fixes from [#159](https://github.com/sirAndros/KeePassWinHello/pull/159) and [#163](https://github.com/sirAndros/KeePassWinHello/pull/163), including support for localized Windows Security dialog titles. Prebuilt `.plgx` packages are available from this fork's [Releases](https://github.com/MJRT/KeePassWinHello/releases).
+On top of that it hardens the stored-key handling and the Windows Hello focus handling. See the commit history for details. There are no prebuilt packages: build the `.plgx` yourself from this repository (see *Build* below).
+
+Before uninstalling the plugin, turn off *Store keys in the Windows Credential Manager* in its options. This deletes the plugin's Windows Hello key and all stored entries; uninstalling alone leaves both behind.
 
 [![Build Status](https://travis-ci.org/sirAndros/KeePassWinHello.svg?branch=master)](https://travis-ci.org/sirAndros/KeePassWinHello)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=sirAndros_KeePassWinHello&metric=alert_status)](https://sonarcloud.io/dashboard?id=sirAndros_KeePassWinHello)
@@ -107,6 +109,14 @@ Development
 Create junction/copy folder with KeePass.exe to root of the repository as folder named "lib".
 Debug "KeePassWinHello.Debug" project with "Linked KeePass" launch profile.
 If you add some file - don't forget to add it to `KeePassWinHello.csproj`, otherwise it won't be included in plgx on publish.
+
+Build
+-----
+
+1. Download the portable KeePass ZIP (the version you use, e.g. 2.61.1 from keepass.info), check its SHA-256 against the value published on keepass.info, and extract it into a folder named `lib` in the repository root, so that `lib\KeePass.exe` exists.
+2. Optional, to catch compile errors early: open `src\KeePassWinHello.sln` in Visual Studio and build.
+3. In PowerShell in the repository root: `.\Pack-Plugin.ps1 -SkipChoco`. This creates `releases\KeePassWinHelloPlugin.plgx`.
+4. Close KeePass, copy the `.plgx` into KeePass' `Plugins` folder (replacing an older KeePassWinHello plugin), start KeePass. After updating KeePass or the plugin, use *Tools > Plugins > Clear plugin cache* and restart KeePass.
 
 Credits
 -------

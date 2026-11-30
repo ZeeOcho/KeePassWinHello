@@ -272,7 +272,7 @@ namespace KeePassWinHello
 
         private void linkToGitHub_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
         {
-            Process.Start("https://github.com/sirAndros/KeePassWinHello#readme");
+            Process.Start("https://github.com/ZeeOcho/KeePassWinHello#readme");
         }
 
         #region Icons
