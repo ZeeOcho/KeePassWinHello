@@ -30,6 +30,15 @@ namespace KeePassWinHello
 
         private bool _notifiedAboutRdp = false;
 
+        // Set when the plugin has filled in a stored key, cleared when KeePass reports the
+        // database as opened. If KeePass shows the key prompt for the same database again
+        // in the meantime, it has rejected the stored key (e.g. the master key was changed
+        // on another device and synchronized).
+        private static readonly TimeSpan PendingQuickUnlockTimeout = TimeSpan.FromMinutes(5);
+        private readonly object _pendingLock = new object();
+        private string _pendingQuickUnlockPath;
+        private DateTime _pendingQuickUnlockSince;
+
         public int KeysCount { get { return _keyStorage.Count; } }
 
         public KeyManager(UIContextManager uiContextManager, KeyCipher keyCipher)
@@ -52,7 +61,12 @@ namespace KeePassWinHello
             {
                 if (!_notifiedAboutRdp)
                 {
-                    MessageBox.Show(_uiContextManager.CurrentContext,
+                    // The Windows Hello dialog of the rejected attempt had the foreground; without
+            // this the notice and the following key prompt open behind other windows.
+            BringToFrontSafe(keyPromptForm);
+            keyPromptForm.Shown += OnRejectedKeyPromptShown;
+
+            MessageBox.Show(_uiContextManager.CurrentContext,
                         "Windows Hello is not available for a remote session. Unfortunately, you are forced to enter database using default authorization.\n" +
                         "The key will be kept in case you prompt to enter without using RDP. The usual key retention settings are being applied.",
                         Settings.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -63,6 +77,12 @@ namespace KeePassWinHello
             else
             {
                 _notifiedAboutRdp = false;
+            }
+
+            if (WasStoredKeyRejected(dbPath))
+            {
+                DropRejectedStoredKey(keyPromptForm, dbPath);
+                return; // let the user enter the master key in this prompt
             }
 
             if (keyPromptForm.SecureDesktopMode)
@@ -161,6 +181,12 @@ namespace KeePassWinHello
                 CompositeKey compositeKey;
                 if (ExtractCompositeKey(dbPath, keyPromptForm, out compositeKey))
                 {
+                    MarkQuickUnlockPending(dbPath);
+                    // The Windows Hello dialog had the foreground. Take it back, so that whatever
+                    // KeePass shows next (the database, or an "invalid key" error followed by a
+                    // new key prompt) is not opened behind other windows.
+                    if (KeePass.Program.MainForm != null)
+                        BringToFrontSafe(KeePass.Program.MainForm);
                     SetCompositeKey(keyPromptForm, compositeKey);
                     CloseFormWithResult(keyPromptForm, DialogResult.OK);
                 }
@@ -215,6 +241,92 @@ namespace KeePassWinHello
                 // it's OK
             }
         }
+
+        public void OnDBOpened(string dbPath)
+        {
+            lock (_pendingLock)
+            {
+                if (_pendingQuickUnlockPath == dbPath)
+                    _pendingQuickUnlockPath = null;
+            }
+        }
+
+        private void MarkQuickUnlockPending(string dbPath)
+        {
+            lock (_pendingLock)
+            {
+                _pendingQuickUnlockPath = dbPath;
+                _pendingQuickUnlockSince = DateTime.UtcNow;
+            }
+        }
+
+        private bool WasStoredKeyRejected(string dbPath)
+        {
+            lock (_pendingLock)
+            {
+                bool rejected = !String.IsNullOrEmpty(dbPath)
+                    && _pendingQuickUnlockPath == dbPath
+                    && DateTime.UtcNow - _pendingQuickUnlockSince < PendingQuickUnlockTimeout;
+                _pendingQuickUnlockPath = null;
+                return rejected;
+            }
+        }
+
+        private void DropRejectedStoredKey(KeyPromptForm keyPromptForm, string dbPath)
+        {
+            StopMonitorWarning();
+            RestoreSecureDesktopSettings();
+            try
+            {
+                _keyStorage.Remove(dbPath);
+            }
+            catch (Exception ex)
+            {
+                Debug.Fail(ex.Message);
+            }
+
+            MessageBox.Show(_uiContextManager.CurrentContext,
+                "KeePass did not accept the stored key for this database, so it has been removed. " +
+                "This happens when the master key was changed, e.g. on another device.\n\n" +
+                "Please enter the master key. Windows Hello will be used again after the next lock.",
+                Settings.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        private static void OnRejectedKeyPromptShown(object sender, EventArgs e)
+        {
+            var form = sender as Form;
+            if (form == null)
+                return;
+            form.Shown -= OnRejectedKeyPromptShown;
+            BringToFrontSafe(form);
+        }
+
+        // Deliberately not Win32Window.EnsureForeground(): that also sends a "restore"
+        // message, which is not wanted for the key prompt.
+        private static void BringToFrontSafe(Form form)
+        {
+            try
+            {
+                const byte VK_MENU = 0x12;
+                const uint KEYEVENTF_KEYUP = 0x2;
+                // A single ALT press lifts the foreground lock that the Hello dialog left behind
+                keybd_event(VK_MENU, 0, 0, UIntPtr.Zero);
+                keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+                SetForegroundWindow(form.Handle);
+                form.Activate();
+            }
+            catch (Exception ex)
+            {
+                Debug.Fail(ex.Message);
+            }
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
 
         public void RevokeAll()
         {
