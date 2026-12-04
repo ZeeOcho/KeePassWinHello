@@ -71,7 +71,7 @@ namespace KeePassWinHello
             ForEach(ncred => credsToRemove.Add(Marshal.PtrToStringUni(ncred.TargetName)));
 
             foreach (var target in credsToRemove)
-                CredDelete(target, CRED_TYPE_GENERIC, 0);
+                CredDelete(target, CRED_TYPE_GENERIC, 0).ThrowOnError("CredDelete", ERROR_NOT_FOUND);
         }
 
         // The target name is visible to anyone who can list the user's credentials, so it
