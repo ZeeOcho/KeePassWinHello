@@ -188,9 +188,22 @@ namespace KeePassWinHello
             return compositeKey;
         }
 
+        // Only the plugin's own types may appear in a stored key. The blob comes from the
+        // Windows Credential Manager, which any process of the current user can write to.
+        // Returning null here would NOT restrict anything: BinaryFormatter then falls back
+        // to its default type resolution and would instantiate arbitrary (gadget) types.
+        private static readonly string[] AllowedTypeNames =
+        {
+            typeof(ProtectedKey).FullName,
+            typeof(KcpType).FullName,
+        };
+
         public override Type BindToType(string assemblyName, string typeName)
         {
-            return Assembly.GetExecutingAssembly().GetType(typeName);
+            if (Array.IndexOf(AllowedTypeNames, typeName) < 0)
+                throw new SerializationException("Unexpected type in stored key: " + typeName);
+
+            return Assembly.GetExecutingAssembly().GetType(typeName, true);
         }
     }
 }
