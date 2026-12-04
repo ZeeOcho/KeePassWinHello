@@ -527,15 +527,10 @@ namespace KeePassWinHello
         // Typical on the first prompt of a fresh KeePass start, while the app is
         // still winning the activation race, so keep pushing the dialog to the
         // foreground for the first couple of seconds of each prompt.
+        // Only the genuine dialog of the system's credential UI host is pushed, and only that
+        // process is allowed to take the foreground (no ASFW_ANY).
         private sealed class CredentialDialogForegroundEnforcer : IDisposable
         {
-#if DEBUG
-            private const string CredentialDialogClass = null;
-            private const string CredentialDialogTitle = "Windows Security";
-#else
-            private const string CredentialDialogClass = "Credential Dialog Xaml Host";
-            private const string CredentialDialogTitle = null;
-#endif
             private const int DialogAppearanceTimeoutMs = 5000;
             private const int EnforcementAttempts = 20;
             private const int EnforcementIntervalMs = 100;
@@ -550,11 +545,10 @@ namespace KeePassWinHello
 
             public static IDisposable Start()
             {
-                var existingDialogs = Win32Window.FindAll(CredentialDialogClass);
+                var existingDialogs = Win32Window.FindAllCredentialDialogs();
                 var enforcer = new CredentialDialogForegroundEnforcer(existingDialogs);
                 try
                 {
-                    Win32Window.AllowAllSetForeground();
                     var thread = new Thread(enforcer.Run) { IsBackground = true };
                     thread.Start();
                 }
@@ -569,12 +563,18 @@ namespace KeePassWinHello
             {
                 try
                 {
-                    var dialog = Win32Window.FindNew(CredentialDialogClass, CredentialDialogTitle, _existingDialogs, DialogAppearanceTimeoutMs);
+                    var dialog = Win32Window.FindNewCredentialDialog(_existingDialogs, DialogAppearanceTimeoutMs);
+                    if (dialog != null)
+                    {
+                        try { dialog.AllowOwnerSetForeground(); } catch { }
+                    }
                     for (int i = 0; i < EnforcementAttempts && !_stopped && dialog != null; ++i)
                     {
                         if (dialog.IsWindowOnForeground())
                             return;
-                        try { dialog.EnsureForeground(); } catch { }
+                        // Send the ALT key trick only once per prompt; repeated synthetic
+                        // key presses would go to whichever application has the focus.
+                        try { dialog.EnsureForeground(sendAltKey: i == 0); } catch { }
                         Thread.Sleep(EnforcementIntervalMs);
                     }
                 }

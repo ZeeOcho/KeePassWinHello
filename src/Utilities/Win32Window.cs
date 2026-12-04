@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -122,6 +123,113 @@ namespace KeePassWinHello
             return name == null || GetText(hwnd) == name;
         }
 
+        #region Windows Hello credential dialog
+
+#if DEBUG
+        // The dummy provider shows a message box with this fixed title in KeePass' own process
+        private const string CredentialDialogClass = null;
+        private const string CredentialDialogTitle = "Windows Security";
+#else
+        // The title is localized ("Windows-Sicherheit" on German Windows), so match the class only
+        private const string CredentialDialogClass = "Credential Dialog Xaml Host";
+        private const string CredentialDialogTitle = null;
+#endif
+        // The Windows Hello prompt is hosted by this system process. Any other process could
+        // create a window with the same class name, and must not be pushed to the foreground.
+        private const string CredentialDialogHostExe = "CredentialUIBroker.exe";
+
+        /// <summary>
+        /// Handles of the credential dialogs that already exist, to be passed to <see cref="FindNewCredentialDialog"/>
+        /// </summary>
+        public static HashSet<IntPtr> FindAllCredentialDialogs()
+        {
+            return FindAll(CredentialDialogClass);
+        }
+
+        /// <summary>
+        /// Waits for a new Windows Hello credential dialog that belongs to the system's credential UI host.
+        /// Returns null if not found
+        /// </summary>
+        public static Win32Window FindNewCredentialDialog(ICollection<IntPtr> existing, int timeoutMs)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            var rejected = new HashSet<IntPtr>(existing);
+            while (true)
+            {
+                int remainingMs = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+                if (remainingMs < 1)
+                    return null;
+
+                var win = FindNew(CredentialDialogClass, CredentialDialogTitle, rejected, remainingMs);
+                if (win == null)
+                    return null;
+#if DEBUG
+                return win;
+#else
+                if (win.IsOwnedBySystemExecutable(CredentialDialogHostExe))
+                    return win;
+
+                System.Diagnostics.Debug.WriteLine("Ignoring credential dialog look-alike not owned by " + CredentialDialogHostExe);
+                rejected.Add(win.Handle);
+#endif
+            }
+        }
+
+        /// <summary>
+        /// True if the window belongs to a process started from %SystemRoot%\System32\<paramref name="exeName"/>
+        /// </summary>
+        public bool IsOwnedBySystemExecutable(string exeName)
+        {
+            string imagePath = GetOwnerImagePath();
+            if (string.IsNullOrEmpty(imagePath))
+                return false;
+
+            string expectedPath = Path.Combine(Environment.SystemDirectory, exeName);
+            return string.Equals(Path.GetFullPath(imagePath), Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Allows only the process owning this window to set the foreground window (instead of ASFW_ANY)
+        /// </summary>
+        public void AllowOwnerSetForeground()
+        {
+            uint pid = GetOwnerProcessId();
+            if (pid != 0)
+                WinAPI.AllowSetForegroundWindow((int)pid)
+                    .ThrowOnError("AllowSetForegroundWindow", WinAPI.ERROR_ACCESS_DENIED);
+        }
+
+        private uint GetOwnerProcessId()
+        {
+            uint pid;
+            WinAPI.GetWindowThreadProcessId(Handle, out pid);
+            return pid;
+        }
+
+        private string GetOwnerImagePath()
+        {
+            uint pid = GetOwnerProcessId();
+            if (pid == 0)
+                return null;
+
+            const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+            IntPtr process = WinAPI.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (process == IntPtr.Zero)
+                return null;
+            try
+            {
+                var sb = new StringBuilder(1024);
+                int size = sb.Capacity;
+                return WinAPI.QueryFullProcessImageName(process, 0, sb, ref size) ? sb.ToString(0, size) : null;
+            }
+            finally
+            {
+                WinAPI.CloseHandle(process);
+            }
+        }
+
+        #endregion
+
         private static bool HasClass(IntPtr hwnd, string @class)
         {
             var sb = new StringBuilder(256);
@@ -174,13 +282,6 @@ namespace KeePassWinHello
         #endregion Creation
 
 
-        public static void AllowAllSetForeground()
-        {
-            const int ASFW_ANY = -1;
-            WinAPI.AllowSetForegroundWindow(ASFW_ANY)
-                .ThrowOnError("AllowSetForegroundWindow", WinAPI.ERROR_ACCESS_DENIED);
-        }
-
         public void Close()
         {
             const int WM_CLOSE = 0x0010;
@@ -197,7 +298,21 @@ namespace KeePassWinHello
             EnsureForeground(IntPtr.Zero);
         }
 
+        /// <param name="sendAltKey">
+        /// False skips the synthetic ALT key press, which otherwise lands in whatever
+        /// application currently has the keyboard focus (e.g. opens its menu bar)
+        /// </param>
+        public void EnsureForeground(bool sendAltKey)
+        {
+            EnsureForeground(IntPtr.Zero, sendAltKey);
+        }
+
         public void EnsureForeground(IntPtr currentProcessWindowHandle)
+        {
+            EnsureForeground(currentProcessWindowHandle, true);
+        }
+
+        public void EnsureForeground(IntPtr currentProcessWindowHandle, bool sendAltKey)
         {
             if (IsWindowOnForeground())
                 return;
@@ -217,7 +332,8 @@ namespace KeePassWinHello
 
             if (currentProcessWindowHandle != IntPtr.Zero)
                 SilentlyBecomeForeground(currentProcessWindowHandle);
-            UnlockForeground();
+            if (sendAltKey)
+                UnlockForeground();
             BringToFrontAndActivate();
         }
 
@@ -321,6 +437,20 @@ namespace KeePassWinHello
             [DllImport(User32)]
             [return: MarshalAs(UnmanagedType.Bool)]
             public static extern bool IsWindowVisible(IntPtr hWnd);
+
+            [DllImport(User32, SetLastError = true)]
+            public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+            [DllImport("Kernel32.dll", SetLastError = true)]
+            public static extern IntPtr OpenProcess(uint dwDesiredAccess, [MarshalAs(UnmanagedType.Bool)] bool bInheritHandle, uint dwProcessId);
+
+            [DllImport("Kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+            [DllImport("Kernel32.dll", SetLastError = true)]
+            [return: MarshalAs(UnmanagedType.Bool)]
+            public static extern bool CloseHandle(IntPtr hObject);
         }
     }
 }
