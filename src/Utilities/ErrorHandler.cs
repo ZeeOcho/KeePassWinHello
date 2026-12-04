@@ -13,7 +13,7 @@ namespace KeePassWinHello.Utilities
             string message = ex.Message;
             var messageType = MessageBoxIcon.Warning;
 
-            var bugReportUrl = "https://github.com/sirAndros/KeePassWinHello/issues/new?labels=bug&template=bug_report.md";
+            var bugReportUrl = "https://github.com/ZeeOcho/KeePassWinHello/issues/new";
 
             var ourException = ex as KeePassWinHelloException;
             if (ourException == null || !ourException.IsPresentable)

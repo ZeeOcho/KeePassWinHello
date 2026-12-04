@@ -39,7 +39,7 @@ namespace KeePassWinHello
 
         public override string UpdateUrl
         {
-            get { return "https://github.com/sirAndros/KeePassWinHello/raw/master/keepass.version"; }
+            get { return "https://github.com/ZeeOcho/KeePassWinHello/raw/master/keepass.version"; }
         }
 
         public override bool Initialize(IPluginHost host)
