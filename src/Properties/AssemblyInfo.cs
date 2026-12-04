@@ -5,7 +5,7 @@ using KeePassWinHello;
 [assembly: AssemblyTitle(Settings.ProductName)]
 [assembly: AssemblyDescription("This plugin for KeePass 2 password manager is intended for fast authorization to a database after its first unlock with biometrics using Windows Hello technology.")]
 [assembly: AssemblyConfiguration("")]
-[assembly: AssemblyCompany("AS & AO")]
+[assembly: AssemblyCompany("ZeeOcho (fork of KeePassWinHello by AS & AO)")]
 [assembly: AssemblyProduct("KeePass Plugin")]
 [assembly: AssemblyCopyright("© AS & AO")]
 [assembly: AssemblyCulture("en-US")]
