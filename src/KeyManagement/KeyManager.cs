@@ -61,12 +61,7 @@ namespace KeePassWinHello
             {
                 if (!_notifiedAboutRdp)
                 {
-                    // The Windows Hello dialog of the rejected attempt had the foreground; without
-            // this the notice and the following key prompt open behind other windows.
-            BringToFrontSafe(keyPromptForm);
-            keyPromptForm.Shown += OnRejectedKeyPromptShown;
-
-            MessageBox.Show(_uiContextManager.CurrentContext,
+                    MessageBox.Show(_uiContextManager.CurrentContext,
                         "Windows Hello is not available for a remote session. Unfortunately, you are forced to enter database using default authorization.\n" +
                         "The key will be kept in case you prompt to enter without using RDP. The usual key retention settings are being applied.",
                         Settings.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -208,6 +203,17 @@ namespace KeePassWinHello
                 if (restartedFromSecureDesktop)
                     CloseFormWithResult(keyPromptForm, DialogResult.Cancel);
             }
+            catch (StoredKeyUnreadableException)
+            {
+                BringToFrontSafe(keyPromptForm);
+                keyPromptForm.Shown += OnRejectedKeyPromptShown;
+                MessageBox.Show(_uiContextManager.CurrentContext,
+                    "The stored key for this database could not be decrypted, so it has been removed. " +
+                    "This happens when the Windows Hello key was recreated, e.g. by another KeePass instance " +
+                    "with different KeePassWinHello settings.\n\n" +
+                    "Please enter the master key. Windows Hello will be used again after the next lock.",
+                    Settings.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
         }
 
         private void Lock(bool isDbLocking, string dbPath, CompositeKey databaseMasterKey)
@@ -284,6 +290,11 @@ namespace KeePassWinHello
             {
                 Debug.Fail(ex.Message);
             }
+
+            // The Windows Hello dialog of the rejected attempt had the foreground; without
+            // this the notice and the following key prompt open behind other windows.
+            BringToFrontSafe(keyPromptForm);
+            keyPromptForm.Shown += OnRejectedKeyPromptShown;
 
             MessageBox.Show(_uiContextManager.CurrentContext,
                 "KeePass did not accept the stored key for this database, so it has been removed. " +
@@ -400,11 +411,25 @@ namespace KeePassWinHello
             {
                 throw;
             }
-            catch (Exception)
+            catch (KeePassWinHelloException)
             {
                 _keyStorage.Remove(dbPath);
                 throw;
             }
+            catch (Exception ex)
+            {
+                // Windows Hello unlocked fine, but the stored key cannot be decrypted with it.
+                // This happens when the Windows Hello key was recreated after the key had been
+                // stored (e.g. by another KeePass instance). The entry is useless now.
+                _keyStorage.Remove(dbPath);
+                throw new StoredKeyUnreadableException(ex);
+            }
+        }
+
+        private sealed class StoredKeyUnreadableException : Exception
+        {
+            public StoredKeyUnreadableException(Exception inner)
+                : base("The stored key could not be decrypted.", inner) { }
         }
 
         private static void SetCompositeKey(KeyPromptForm keyPromptForm, CompositeKey compositeKey)
