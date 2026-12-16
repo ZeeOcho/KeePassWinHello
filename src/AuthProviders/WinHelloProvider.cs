@@ -168,11 +168,11 @@ namespace KeePassWinHello
             CurrentCacheType = authCacheType;
             _uiContextManager = uiContextManager;
 
-            if (authCacheType == AuthCacheType.Local)
-            {
-                DeletePersistentKey();
-            }
-            else
+            // In Local mode the persistent key is deliberately left alone here. It exists once
+            // per Windows user and is shared by every KeePass instance, so deleting it on start
+            // would break the stored keys of another instance that does use Credential Manager
+            // storage. It is still deleted when storage is turned off (ClaimCurrentCacheType).
+            if (authCacheType != AuthCacheType.Local)
             {
                 System.Diagnostics.Debug.Assert(authCacheType == AuthCacheType.Persistent);
 
